@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gc0pphy0NVRn3v6Fv3hm2tbW2WGcSFcvbAWSmV/M72s=' 'sha256-3qIxSs/FgeJzJXMZONe1W6HkuS7u+zxscb3ZecVCO7E='; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-w20gOYh3fTv6D2Oaxe+ty/XXtNy1U4QFHiepGlsenOo=' 'sha256-3qIxSs/FgeJzJXMZONe1W6HkuS7u+zxscb3ZecVCO7E='; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#2F46C8">
 <meta name="mobile-web-app-capable" content="yes">
@@ -224,6 +224,11 @@ table.prev th{color:var(--muted);font-weight:600}
 .stats .kpi{display:flex;flex-direction:column;gap:2px;padding:10px 12px}
 .stats .kpi b{font-size:15px;text-align:left;white-space:normal}
 .stats .kpi small{grid-column:auto}
+.kv:empty{display:none}
+.sq{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);display:grid;gap:10px}
+.sqbar{display:grid;gap:4px}
+.sqbar i{display:block;height:6px;border-radius:3px;background:#2E9E83}
+.sqbar .p{background:#7C8CFF}
 .sankey .nm{fill:var(--ink);font-weight:600}
 .sankey .mid{fill:var(--accent)}
 .sankey .flow{cursor:pointer}
@@ -323,7 +328,7 @@ function parseAmt(s) {
   if (!isFinite(v) || v <= 0 || v > 1e9) return null;
   return Math.round(v * 100);
 }
-const APP_VER = "2.1 (30.12.2026)";
+const APP_VER = "2.2 (30.12.2026)";
 const ICONS = {
   home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
@@ -850,7 +855,7 @@ function vOverview() {
   if (!tx.length) return `<div class="stack">${notices}<div class="card empty"><h2>Noch keine Buchungen im ${esc(monthLabel(m))}</h2>
     <p>Erfasse Einnahmen und Ausgaben. Hier siehst du dann Saldo, Kategorien und den Verlauf der letzten Monate.</p>
     <div class="row" style="justify-content:center"><button class="btn primary" data-act="newTx">${ic("plus")}Erste Buchung erfassen</button>${hasAnyTx() ? "" : '<button class="btn" data-act="demoLoad">Beispieldaten laden</button>'}</div></div>${hasAnyTx() ? trendCard() : ""}</div>`;
-  const rate = inc > 0 ? Math.round(bal / inc * 100) + " %" : "–";
+  const save = planOf(m), rate = inc > 0 ? Math.round(bal / inc * 100) + " %" : "–";
   // Kategorien
   const by = {}; for (const t of tx) if (t.t === "exp") by[t.c] = (by[t.c] || 0) + t.a;
   const ids = new Set([...Object.keys(by), ...S.settings.cats.filter(c => c.type === "exp" && c.budget > 0).map(c => c.id)]);
@@ -868,8 +873,10 @@ function vOverview() {
     <section class="card"><div class="hero">
       <div><span class="eyebrow">Saldo ${esc(monthLabel(m))}</span><div class="saldo ${bal < 0 ? "exp" : ""}">${bal < 0 ? "−" : ""}${fmt(Math.abs(bal))}</div></div>
       <div class="kvwrap"><button class="kvbtn" data-act="filterTx" data-type="inc"><span>Einnahmen</span><span class="num inc">+${fmt(inc)}</span></button><button class="kvbtn" data-act="filterTx" data-type="exp"><span>Ausgaben</span><span class="num exp">−${fmt(exp)}</span></button>
-        <dl class="kv"><dt>Sparquote</dt><dd class="num">${rate}</dd>${budTotal ? `<dt>Budget verbraucht</dt><dd class="num">${Math.round(exp / budTotal * 100)} %</dd>` : ""}</dl></div>
-    </div></section>
+        <dl class="kv">${save ? "" : `<dt>Sparquote</dt><dd class="num">${rate}</dd>`}${budTotal ? `<dt>Budget verbraucht</dt><dd class="num">${Math.round(exp / budTotal * 100)} %</dd>` : ""}</dl></div>
+    </div>${save && inc > 0 ? `<div class="sq"><div class="stats" style="margin:0"><div class="kpi"><span class="eyebrow">Mögliche Sparquote</span><b class="num">${rate}</b><small>${signed(bal)} bleiben übrig</small></div><div class="kpi"><span class="eyebrow">Tatsächliche Sparquote</span><b class="num">${Math.round(save / inc * 100)} %</b><small>${fmt(save)} in Sparplänen</small></div></div>
+      <div class="sqbar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, bal / Math.max(bal, save) * 100)).toFixed(1)}%"></i><i class="p" style="width:${(save / Math.max(bal, save) * 100).toFixed(1)}%"></i></div>
+      <p class="hint">${bal >= save ? `Deine Sparpläne sind gedeckt, ${fmt(bal - save)} bleiben frei.` : `Deine Sparpläne kosten ${fmt(save - bal)} mehr, als in diesem Monat übrig bleibt. Der Rest kommt aus Erspartem.`}</p></div>` : ""}</section>
     ${sankeyCard(m)}
     <div class="grid2">
       <section class="card"><h2>Ausgaben nach Kategorie</h2>${catHtml}</section>
@@ -878,17 +885,20 @@ function vOverview() {
     </div></div>`;
 }
 /* Geldfluss des Monats: links Einnahmen, Mitte Summe, rechts Ausgaben und was übrig bleibt. Breite der Bänder = Betrag. */
+/* Tatsächlich gespart wird, was die Sparpläne im Monat einziehen. Frühere Monate bleiben ohne, weil die Pläne damals andere waren. */
+const PLAN_FROM = "2026-12";
+const planOf = m => m < PLAN_FROM ? 0 : Math.round(S.inv.plans.reduce((a, p) => a + planMonthly(p), 0));
 function sankeyCard(m) {
   const group = t => { const by = {}; for (const x of txOf(m)) if (x.t === t) { const c = cat(x.c), id = c.id || "__none"; (by[id] = by[id] || { c, id, a: 0, t }).a += x.a; } 
     const l = Object.values(by).sort((a, b) => b.a - a.a); if (l.length <= 13) return l;
     const rest = l.slice(12); return [...l.slice(0, 12), { c: { name: `Weitere (${rest.length})`, color: "#6B7A99" }, a: sumOf(rest, "a") }]; };
-  const { inc, exp } = sums(m), left = group("inc"), right = group("exp"), total = Math.max(inc, exp); if (!total) return "";
-  if (inc > exp) right.push({ c: { name: "Übrig", color: "#2E9E83" }, a: inc - exp }); if (exp > inc) left.push({ c: { name: "Aus Erspartem", color: "#C2623F" }, a: exp - inc });
+  const { inc, exp } = sums(m), left = group("inc"), right = group("exp"), save = planOf(m), rest = inc - exp - save, total = Math.max(inc, exp + save); if (!inc && !exp) return "";
+  if (save) right.push({ c: { name: "Sparpläne", color: "#7C8CFF" }, a: save }); if (rest > 0) right.push({ c: { name: save ? "Frei übrig" : "Übrig", color: "#2E9E83" }, a: rest }); if (rest < 0) left.push({ c: { name: "Aus Erspartem", color: "#C2623F" }, a: -rest });
   const vw = ($("#view") || {}).clientWidth || 600, W = Math.max(280, vw - 42), bw = 10, bandH = 230, slot = 36, top = 24, wide = W > 560;
   const lay = l => { let y = 0; for (const n of l) { n.h = Math.max(1.5, n.a / total * bandH); n.y = y + Math.max(0, (slot - n.h) / 2); y += Math.max(slot, n.h) + 6; } return y - 6; };
   const hl = lay(left), hr = lay(right), H = Math.max(hl, hr, bandH), mx = Math.round(W * (wide ? .42 : .4)), my = top + (H - bandH) / 2;
   const shift = (l, h) => l.forEach(n => n.y += top + (H - h) / 2); shift(left, hl); shift(right, hr);
-  let b = ""; const act = n => n.id ? ` data-act="filterTx" data-type="${n.t}" data-cat="${esc(n.id)}"` : "", share = n => Math.round(n.a / total * 100) + " %";
+  let b = ""; const act = n => n.id ? ` data-act="filterTx" data-type="${n.t}" data-cat="${esc(n.id)}"` : "", share = n => Math.round(n.a / (inc || total) * 100) + " %"; /* Anteil an den Einnahmen, wie bei der Sparquote */
   const side = (l, isL) => { let q = my; return l.map(n => {
     const h = n.a / total * bandH, x0 = isL ? bw : mx + bw, x1 = isL ? mx : W - bw, ya = isL ? n.y : q, yb = isL ? q : n.y, ha = isL ? n.h : h, hb = isL ? h : n.h, c = (x0 + x1) / 2, col = safeColor(n.c.color); q += h;
     const tx = isL ? bw + 8 : W - bw - 8, an = isL ? "start" : "end", cy = n.y + n.h / 2, max = isL ? Math.floor((mx - 24) / 7) : Math.floor((W - mx - 40) / 7), name = n.c.name.length > max ? n.c.name.slice(0, max - 1) + "…" : n.c.name;
@@ -898,7 +908,7 @@ function sankeyCard(m) {
   b += side(left, true) + side(right, false);
   return `<section class="card"><h2>Geldfluss ${esc(monthLabel(m))}</h2><svg class="chart sankey" width="${W}" height="${(H + top + 6).toFixed(0)}" viewBox="0 0 ${W} ${(H + top + 6).toFixed(0)}" role="img" aria-label="Geldfluss: Einnahmen ${fmt(inc)}, Ausgaben ${fmt(exp)}">${b}
     <rect x="${mx}" y="${my.toFixed(1)}" width="${bw}" height="${bandH}" rx="2" class="mid"/><text x="${mx + bw / 2}" y="${(my - 8).toFixed(1)}" text-anchor="middle" class="nm">${EUR0.format(total / 100)}</text></svg>
-    <p class="hint" style="margin-top:8px">Je breiter das Band, desto mehr Geld. Tippe auf eine Kategorie, um ihre Buchungen zu sehen.</p></section>`;
+    <p class="hint" style="margin-top:8px">Je breiter das Band, desto mehr Geld. Prozente beziehen sich auf deine Einnahmen. Tippe auf eine Kategorie, um ihre Buchungen zu sehen.</p></section>`;
 }
 function trendCard() {
   const data = []; for (let i = 5; i >= 0; i--) { const m = addMonth(S.month, -i); data.push({ m, ...sums(m) }); }
@@ -1105,18 +1115,19 @@ function parseNum(v) {
 }
 /* Bestand je Wertpapier nach FIFO: ältester Kauf wird zuerst verkauft, Gebühren zählen zum Einstand. */
 function positions(until) {
-  const by = {};
-  const tr = S.inv.trades.filter(t => !until || t.d <= until).sort((a, b) => a.d.localeCompare(b.d) || (a.ts && b.ts ? a.ts.localeCompare(b.ts) : a.side === b.side ? 0 : a.side === "buy" ? -1 : 1));
+  const by = {}, moved = {};
+  const tr = S.inv.trades.filter(t => !until || t.d <= until).sort((a, b) => a.d.localeCompare(b.d) || (a.ts && b.ts ? a.ts.localeCompare(b.ts) || (b.side === "out") - (a.side === "out") : a.side === b.side ? 0 : a.side === "buy" ? -1 : 1));
   for (const t of tr) {
     const p = by[t.as] || (by[t.as] = { as: t.as, lots: [], realized: 0, closed: [] });
-    if (t.side === "buy") p.lots.push({ q: t.q, c: t.amt + (t.fee || 0), f: t.fee || 0 });
+    /* Fusion oder Umtausch: altes Papier raus, neues im selben Moment rein. Der Einstand wandert mit. */
+    if (t.side === "buy") { const mv = !t.amt && t.ts ? moved[t.ts] || 0 : 0; if (mv) moved[t.ts] = 0; p.lots.push({ q: t.q, c: t.amt + (t.fee || 0) + mv, f: t.fee || 0 }); }
     /* Split: mehr oder weniger Stück bei gleichem Einstand. */
     else if (t.side === "split") { const have = sumOf(p.lots, "q"), f = have > 1e-9 ? (have + t.q) / have : 0; if (f > 0) { p.lots.forEach(l => l.q *= f); if (t.d > (asset(t.as).pxd || "")) p.pf = (p.pf || 1) / f; } }
     else {
       let q = t.q, cost = 0;
       while (q > 1e-9 && p.lots.length) { const l = p.lots[0], take = Math.min(q, l.q), part = l.c * take / l.q; cost += part; l.f -= l.f * take / l.q; l.q -= take; l.c -= part; q -= take; if (l.q <= 1e-9) p.lots.shift(); }
       if (q > 1e-6) p.short = (p.short || 0) + q;
-      if (t.side === "out") continue;
+      if (t.side === "out") { if (t.ts) moved[t.ts] = (moved[t.ts] || 0) + cost; continue; }
       const pl = Math.round(t.amt - (t.fee || 0) - cost); p.realized += pl; p.closed.push({ t, pl });
     }
   }
@@ -1174,7 +1185,7 @@ function vInvest() {
       <div><span class="eyebrow">Depotwert</span><div class="saldo">${fmt(value)}</div>
         <div class="row" style="margin-top:14px"><button class="btn primary" data-act="newTrade">${ic("plus")}Trade erfassen</button><button class="btn" data-act="prices">Depot aktualisieren</button></div></div>
       <dl class="kv"><dt>Einstandswert</dt><dd class="num">${fmt(cost)}</dd>${fees ? `<dt>darin Kaufgebühren</dt><dd class="num">${fmt(fees)}</dd>` : ""}<dt>Offener Gewinn</dt><dd class="num ${pl < 0 ? "exp" : "inc"}">${signed(pl)} (${pct(pl, cost)})</dd>
-        <dt>Realisiert ${year}</dt><dd class="num ${realYear < 0 ? "exp" : "inc"}">${signed(realYear)}</dd><dt>Realisiert gesamt</dt><dd class="num ${realAll < 0 ? "exp" : "inc"}">${signed(realAll)}</dd>${taxYear ? `<dt>Steuern auf Verkäufe ${year}</dt><dd class="num">${signed(-taxYear)}</dd>` : ""}</dl>
+        <dt>Realisiert ${year}</dt><dd class="num ${realYear < 0 ? "exp" : "inc"}">${signed(realYear)}</dd><dt>Realisiert gesamt</dt><dd class="num ${realAll < 0 ? "exp" : "inc"}">${signed(realAll)}</dd><dt>Gewinn seit Start</dt><dd class="num ${pl + realAll < 0 ? "exp" : "inc"}">${signed(pl + realAll)}</dd>${taxYear ? `<dt>Steuern auf Verkäufe ${year}</dt><dd class="num">${signed(-taxYear)}</dd>` : ""}</dl>
     </div></section>
     ${old.length ? `<div class="notice"><span>Bei ${old.length} von ${open.length} Positionen rechnet das Depot mit dem Kurs deines letzten Trades, der älteste ist vom ${shortDate(old[0])}. Der echte Wert kann deutlich abweichen. Trag die aktuellen Werte aus Trade Republic ein.</span><button class="btn small primary" data-act="prices">Depot aktualisieren</button></div>` : ""}
     <div class="grid2">${group("long", "Langfristig: Sparpläne und ETFs", "Noch keine langfristige Position.")}${group("trade", "Trading: Einzelaktien", "Keine offene Trading-Position.")}</div>
@@ -1742,7 +1753,7 @@ function vImportWealth(pick) {
    Spalten werden am Namen erkannt, nicht an der Position. Jede Zeile trägt eine eindeutige transaction_id; sie verhindert doppelte Buchungen.
    amount ist der Kurswert vor Gebühr und Steuer, fee und tax stehen getrennt und sind bei Belastungen negativ. */
 const TR_CASH = { DIVIDEND: "Dividende", DISTRIBUTION: "Ausschüttung", INTEREST_PAYMENT: "Zinsen" };
-const TR_SKIP = { CARD_TRANSACTION: "Kartenzahlungen", CARD_TRANSACTION_INTERNATIONAL: "Kartenzahlungen", CARD_ORDERING_FEE: "Kartengebühren", BENEFITS_SAVEBACK: "Saveback-Gutschriften", CUSTOMER_INBOUND: "Ein- und Auszahlungen", CUSTOMER_INPAYMENT: "Ein- und Auszahlungen", CUSTOMER_OUTBOUND_REQUEST: "Ein- und Auszahlungen", TRANSFER_IN: "Ein- und Auszahlungen", TRANSFER_OUT: "Ein- und Auszahlungen", TRANSFER_INBOUND: "Ein- und Auszahlungen", TRANSFER_OUTBOUND: "Ein- und Auszahlungen", TRANSFER_INSTANT_INBOUND: "Ein- und Auszahlungen", TRANSFER_INSTANT_OUTBOUND: "Ein- und Auszahlungen", TAX_OPTIMIZATION: "Steuerkorrekturen", EARNINGS: "Vorabpauschalen" };
+const TR_SKIP = { CARD_TRANSACTION: "Kartenzahlungen", CARD_TRANSACTION_INTERNATIONAL: "Kartenzahlungen", CARD_ORDERING_FEE: "Kartengebühren", IPO_SUBSCRIPTION: "Vorauszahlungen für Börsengänge", STOCKPERK: "Gutschriften für Geschenkaktien", BENEFITS_SAVEBACK: "Saveback-Gutschriften", CUSTOMER_INBOUND: "Ein- und Auszahlungen", CUSTOMER_INPAYMENT: "Ein- und Auszahlungen", CUSTOMER_OUTBOUND_REQUEST: "Ein- und Auszahlungen", TRANSFER_IN: "Ein- und Auszahlungen", TRANSFER_OUT: "Ein- und Auszahlungen", TRANSFER_INBOUND: "Ein- und Auszahlungen", TRANSFER_OUTBOUND: "Ein- und Auszahlungen", TRANSFER_INSTANT_INBOUND: "Ein- und Auszahlungen", TRANSFER_INSTANT_OUTBOUND: "Ein- und Auszahlungen", TAX_OPTIMIZATION: "Steuerkorrekturen", EARNINGS: "Vorabpauschalen" };
 function detectTR() {
   const grid = I.grids.length === 1 && I.grids[0].grid, head = grid && (grid[0] || []).map(h => cellStr(h).toLowerCase()); if (!head) return false;
   const at = Object.fromEntries(head.map((h, i) => [h, i])); if (!["type", "category", "shares", "amount", "symbol", "transaction_id"].every(k => k in at)) return false;
