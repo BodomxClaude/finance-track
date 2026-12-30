@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2zKG+7eGC4WeD6VPOFta1vE81uwMhscJyHTDuq0awMQ=' 'sha256-3qIxSs/FgeJzJXMZONe1W6HkuS7u+zxscb3ZecVCO7E='; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-gc0pphy0NVRn3v6Fv3hm2tbW2WGcSFcvbAWSmV/M72s=' 'sha256-3qIxSs/FgeJzJXMZONe1W6HkuS7u+zxscb3ZecVCO7E='; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#2F46C8">
 <meta name="mobile-web-app-capable" content="yes">
@@ -323,7 +323,7 @@ function parseAmt(s) {
   if (!isFinite(v) || v <= 0 || v > 1e9) return null;
   return Math.round(v * 100);
 }
-const APP_VER = "2.0 (30.12.2026)";
+const APP_VER = "2.1 (30.12.2026)";
 const ICONS = {
   home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
@@ -1109,12 +1109,12 @@ function positions(until) {
   const tr = S.inv.trades.filter(t => !until || t.d <= until).sort((a, b) => a.d.localeCompare(b.d) || (a.ts && b.ts ? a.ts.localeCompare(b.ts) : a.side === b.side ? 0 : a.side === "buy" ? -1 : 1));
   for (const t of tr) {
     const p = by[t.as] || (by[t.as] = { as: t.as, lots: [], realized: 0, closed: [] });
-    if (t.side === "buy") p.lots.push({ q: t.q, c: t.amt + (t.fee || 0) });
+    if (t.side === "buy") p.lots.push({ q: t.q, c: t.amt + (t.fee || 0), f: t.fee || 0 });
     /* Split: mehr oder weniger Stück bei gleichem Einstand. */
     else if (t.side === "split") { const have = sumOf(p.lots, "q"), f = have > 1e-9 ? (have + t.q) / have : 0; if (f > 0) { p.lots.forEach(l => l.q *= f); if (t.d > (asset(t.as).pxd || "")) p.pf = (p.pf || 1) / f; } }
     else {
       let q = t.q, cost = 0;
-      while (q > 1e-9 && p.lots.length) { const l = p.lots[0], take = Math.min(q, l.q), part = l.c * take / l.q; cost += part; l.q -= take; l.c -= part; q -= take; if (l.q <= 1e-9) p.lots.shift(); }
+      while (q > 1e-9 && p.lots.length) { const l = p.lots[0], take = Math.min(q, l.q), part = l.c * take / l.q; cost += part; l.f -= l.f * take / l.q; l.q -= take; l.c -= part; q -= take; if (l.q <= 1e-9) p.lots.shift(); }
       if (q > 1e-6) p.short = (p.short || 0) + q;
       if (t.side === "out") continue;
       const pl = Math.round(t.amt - (t.fee || 0) - cost); p.realized += pl; p.closed.push({ t, pl });
@@ -1122,22 +1122,35 @@ function positions(until) {
   }
   return Object.values(by).map(p => {
     const a = asset(p.as), q = sumOf(p.lots, "q"), open = q > 1e-9, cost = open ? Math.round(sumOf(p.lots, "c")) : 0, hasPx = a.px > 0, px = (a.px || 0) * (p.pf || 1);
-    return { ...p, a, px, qty: open ? q : 0, cost, hasPx, value: open ? (hasPx ? Math.round(q * px * 100) : cost) : 0 };
+    return { ...p, a, px, fees: open ? Math.round(sumOf(p.lots, "f")) : 0, qty: open ? q : 0, cost, hasPx, value: open ? (hasPx ? Math.round(q * px * 100) : cost) : 0 };
   });
 }
 const curMonth = () => ymOf(new Date());
-const pendingPlans = () => S.inv.plans.filter(p => !S.inv.trades.some(t => t.plan && t.as === p.as && t.d.slice(0, 7) === curMonth()));
+/* Sparplan-Rhythmus wie bei Trade Republic: wöchentlich am 2., 9., 16. und 23., zweimal im Monat am 2. und 16.
+   Am Wochenende verschiebt sich die Ausführung auf Montag. Feiertage kennt die App nicht. */
+const PLAN_IV = { w: "Wöchentlich", b: "Zweimal im Monat", m: "Monatlich", q: "Vierteljährlich" };
+const planDays = p => p.iv === "w" ? [2, 9, 16, 23] : p.iv === "b" ? [2, 16] : [Number(p.day) || 1];
+const planMonthly = p => p.iv === "q" ? p.amt / 3 : p.amt * planDays(p).length;
+function planDates(p, m) {
+  const [y, mo] = m.split("-").map(Number); if (p.iv === "q" && (mo - 1) % 3 !== (Number(p.qm) || 0)) return [];
+  return planDays(p).map(d => { const x = new Date(y, mo - 1, d), w = x.getDay(); if (w === 6) x.setDate(d + 2); if (w === 0) x.setDate(d + 1); return isoOf(x); });
+}
+function planNext(p) { const today = isoOf(new Date()); for (let i = 0, m = curMonth(); i < 5; i++, m = addMonth(m, 1)) { const d = planDates(p, m).find(d => d >= today); if (d) return d; } return null; }
+const planText = p => `${PLAN_IV[p.iv] || PLAN_IV.m}${p.iv === "w" || p.iv === "b" ? "" : ` am ${Number(p.day) || 1}.`}`;
+/* Offen ist, was diesen Monat schon fällig war, aber noch nicht als Ausführung im Depot steht. */
+const pendingPlans = () => S.inv.plans.map(p => { const due = planDates(p, curMonth()).filter(d => d < isoOf(new Date()) && d >= (p.from || "")).length, got = S.inv.trades.filter(t => t.plan && t.as === p.as && t.d.slice(0, 7) === curMonth() && t.d >= (p.from || "")).length; return { p, due, miss: due - got }; }).filter(x => x.miss > 0);
+const pxInfo = p => !p.hasPx ? "kein Kurs hinterlegt" : `${p.a.pxm ? "Kurs" : "Kurs vom letzten Trade"}${p.a.pxd ? ", " + shortDate(p.a.pxd) : ""}`;
 function posRow(p) {
   const pl = p.value - p.cost;
-  return `<button class="tx" data-act="editAsset" data-id="${esc(p.as)}"><span class="grow"><b>${esc(p.a.name)}</b><small>${NUM4.format(p.qty)} Stk · Ø ${EUR4.format(p.cost / 100 / p.qty)}${p.hasPx ? ` · Kurs ${EUR4.format(p.px)}${p.a.pxd ? " vom " + shortDate(p.a.pxd) : ""}` : " · kein Kurs hinterlegt"}</small></span>
+  return `<button class="tx" data-act="editAsset" data-id="${esc(p.as)}"><span class="grow"><b>${esc(p.a.name)}</b><small>${NUM4.format(p.qty)} Stk · Ø ${EUR4.format(p.cost / 100 / p.qty)} · ${p.hasPx ? EUR4.format(p.px) + ", " : ""}${pxInfo(p)}</small></span>
     <span class="two"><span class="num">${fmt(p.value)}</span><small class="num ${pl < 0 ? "exp" : "inc"}">${signed(pl)} (${pct(pl, p.cost)})</small></span></button>`;
 }
 function plansCard() {
   const pl = S.inv.plans;
   return `<section class="card"><h2>Sparpläne<button class="btn small" data-act="newPlan">${ic("plus")}Sparplan</button></h2>
-    ${pl.length ? pl.map(p => `<button class="tx" data-act="editPlan" data-id="${esc(p.id)}"><span class="grow"><b>${esc(asset(p.as).name)}</b><small>monatlich am ${Number(p.day) || 1}.</small></span><span class="num">${fmt(p.amt)}</span></button>`).join("")
-      + `<div class="day"><span>Sparrate pro Monat</span><span class="num">${fmt(sumOf(pl, "amt"))}</span></div>`
-      : `<p class="muted">Lege deine ETF-Sparpläne an. Finance Track erinnert dich jeden Monat daran, die Ausführung mit dem tatsächlichen Kurs zu buchen.</p>`}</section>`;
+    ${pl.length ? pl.map(p => `<button class="tx" data-act="editPlan" data-id="${esc(p.id)}"><span class="grow"><b>${esc(asset(p.as).name)}</b><small>${planText(p)}${planNext(p) ? " · nächste " + shortDate(planNext(p)) : ""}</small></span><span class="num">${fmt(p.amt)}</span></button>`).join("")
+      + `<div class="day"><span>Zusammen pro Monat</span><span class="num">${fmt(Math.round(pl.reduce((a, p) => a + planMonthly(p), 0)))}</span></div>`
+      : `<p class="muted">Lege deine ETF-Sparpläne an. Finance Track zeigt dir die nächste Ausführung und erinnert dich, wenn eine im Depot fehlt.</p>`}</section>`;
 }
 function vInvest() {
   const inv = S.inv;
@@ -1146,10 +1159,11 @@ function vInvest() {
     <div class="row" style="justify-content:center"><button class="btn primary" data-act="newTrade">${ic("plus")}Ersten Trade erfassen</button><button class="btn" data-act="go" data-view="import">Trade-Republic-Export einlesen</button></div></div>${plansCard()}</div>`;
   const pos = positions(), open = pos.filter(p => p.qty > 0);
   const value = sumOf(open, "value"), cost = sumOf(open, "cost"), pl = value - cost, year = String(new Date().getFullYear());
+  const fees = sumOf(open, "fees"), old = open.filter(p => p.hasPx && !p.a.pxm && p.a.pxd && p.a.pxd < isoOf(new Date())).map(p => p.a.pxd).sort();
   const closed = pos.flatMap(p => p.closed.map(c => ({ ...c, a: p.a }))).sort((a, b) => b.t.d.localeCompare(a.t.d));
   const realAll = sumOf(closed, "pl"), realYear = sumOf(closed.filter(c => c.t.d.startsWith(year)), "pl");
   const taxYear = inv.trades.filter(t => t.side === "sell" && t.d.startsWith(year)).reduce((a, t) => a + (t.tax || 0), 0);
-  const notices = pendingPlans().map(p => `<div class="notice"><span>Sparplan ${esc(asset(p.as).name)} über ${fmt(p.amt)} ist für ${esc(monthLabel(curMonth()))} noch nicht gebucht.</span><button class="btn small primary" data-act="bookPlan" data-id="${esc(p.id)}">Ausführung buchen</button></div>`).join("");
+  const pend = pendingPlans(), notices = pend.length ? `<div class="notice"><span>Im ${esc(monthLabel(curMonth()))} fehlen Sparplan-Ausführungen im Depot: ${pend.map(x => `${esc(asset(x.p.as).name)} (${x.miss} von ${x.due})`).join(", ")}.</span><span class="row"><button class="btn small primary" data-act="go" data-view="import">Export einlesen</button>${pend.length === 1 ? `<button class="btn small" data-act="bookPlan" data-id="${esc(pend[0].p.id)}">Von Hand buchen</button>` : ""}</span></div>` : "";
   const group = (k, title, hint) => {
     const g = open.filter(p => p.a.strat === k).sort((a, b) => b.value - a.value), v = sumOf(g, "value"), c = sumOf(g, "cost");
     return `<section class="card"><h2><span>${title}</span>${g.length ? `<span class="num">${fmt(v)}</span>` : ""}</h2>${g.length ? g.map(posRow).join("") + `<div class="day"><span>Offener Gewinn</span><span class="num ${v - c < 0 ? "exp" : "inc"}">${signed(v - c)} (${pct(v - c, c)})</span></div>` : `<p class="muted">${hint}</p>`}</section>`;
@@ -1158,10 +1172,11 @@ function vInvest() {
   return `<div class="stack">${notices}
     <section class="card"><div class="hero">
       <div><span class="eyebrow">Depotwert</span><div class="saldo">${fmt(value)}</div>
-        <div class="row" style="margin-top:14px"><button class="btn primary" data-act="newTrade">${ic("plus")}Trade erfassen</button><button class="btn" data-act="prices">Kurse aktualisieren</button></div></div>
-      <dl class="kv"><dt>Einstandswert</dt><dd class="num">${fmt(cost)}</dd><dt>Offener Gewinn</dt><dd class="num ${pl < 0 ? "exp" : "inc"}">${signed(pl)} (${pct(pl, cost)})</dd>
+        <div class="row" style="margin-top:14px"><button class="btn primary" data-act="newTrade">${ic("plus")}Trade erfassen</button><button class="btn" data-act="prices">Depot aktualisieren</button></div></div>
+      <dl class="kv"><dt>Einstandswert</dt><dd class="num">${fmt(cost)}</dd>${fees ? `<dt>darin Kaufgebühren</dt><dd class="num">${fmt(fees)}</dd>` : ""}<dt>Offener Gewinn</dt><dd class="num ${pl < 0 ? "exp" : "inc"}">${signed(pl)} (${pct(pl, cost)})</dd>
         <dt>Realisiert ${year}</dt><dd class="num ${realYear < 0 ? "exp" : "inc"}">${signed(realYear)}</dd><dt>Realisiert gesamt</dt><dd class="num ${realAll < 0 ? "exp" : "inc"}">${signed(realAll)}</dd>${taxYear ? `<dt>Steuern auf Verkäufe ${year}</dt><dd class="num">${signed(-taxYear)}</dd>` : ""}</dl>
     </div></section>
+    ${old.length ? `<div class="notice"><span>Bei ${old.length} von ${open.length} Positionen rechnet das Depot mit dem Kurs deines letzten Trades, der älteste ist vom ${shortDate(old[0])}. Der echte Wert kann deutlich abweichen. Trag die aktuellen Werte aus Trade Republic ein.</span><button class="btn small primary" data-act="prices">Depot aktualisieren</button></div>` : ""}
     <div class="grid2">${group("long", "Langfristig: Sparpläne und ETFs", "Noch keine langfristige Position.")}${group("trade", "Trading: Einzelaktien", "Keine offene Trading-Position.")}</div>
     <div class="grid2">${plansCard()}
       <section class="card"><h2>Verkäufe und realisierte Gewinne</h2>${closed.length ? closed.slice(0, 8).map(c => `<div class="tx"><span class="grow"><b>${esc(c.a.name)}</b><small>${shortDate(c.t.d)} · ${NUM4.format(c.t.q)} Stk · ${STRAT[c.a.strat] || ""}</small></span><span class="num ${c.pl < 0 ? "exp" : "inc"}">${signed(c.pl)}</span></div>`).join("") : `<p class="muted">Noch nichts verkauft. Gewinne werden nach FIFO berechnet, Gebühren sind eingerechnet, Steuern nicht.</p>`}</section></div>
@@ -1205,14 +1220,20 @@ function tradeDialog(t, pre) {
       <div class="row"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn primary">Speichern</button></div></div></form>`);
 }
 function planDialog(p) {
-  const isNew = !p; p = p || { as: "", amt: 0, day: 1 };
+  const isNew = !p; p = p || { as: "", amt: 0, day: 2, iv: "w" }; const iv = p.iv || "m", day = Number(p.day) || 1;
   openModal(`<form class="sheet" data-form="plan" data-id="${esc(p.id || "")}" autocomplete="off"><h2>${isNew ? "Neuer Sparplan" : "Sparplan bearbeiten"}</h2>
     <div class="formgrid">${assetPicker(p.as)}
       <label class="field"><span>Sparrate in Euro</span><input class="input num" id="pl-amt" inputmode="decimal" value="${p.amt ? fmtIn(p.amt) : ""}" placeholder="0,00" required></label>
-      <label class="field"><span>Ausführung am</span><select class="input" id="pl-day">${[1, 2, 15, 16].map(d => `<option value="${d}"${Number(p.day) === d ? " selected" : ""}>${d}. des Monats</option>`).join("")}</select></label></div>
+      <label class="field"><span>Rhythmus</span><select class="input" id="pl-iv">${Object.entries(PLAN_IV).map(([k, l]) => `<option value="${k}"${iv === k ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="field" id="pl-dayf"><span>Ausführung</span><select class="input" id="pl-day">${[...new Set([2, 16, day])].sort((a, b) => a - b).map(d => `<option value="${d}"${day === d ? " selected" : ""}>am ${d}. des Monats</option>`).join("")}</select></label>
+      <label class="field" id="pl-qmf"><span>Monate</span><select class="input" id="pl-qm">${["Jan, Apr, Jul, Okt", "Feb, Mai, Aug, Nov", "Mrz, Jun, Sep, Dez"].map((l, i) => `<option value="${i}"${(Number(p.qm) || 0) === i ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
+    <p class="hint" id="pl-hint"></p>
     <p class="err" id="tr-err"></p>
     <div class="row" style="justify-content:space-between">${isNew ? "<span></span>" : '<button type="button" class="btn danger" data-act="delPlan">Löschen</button>'}
       <div class="row"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn primary">Speichern</button></div></div></form>`);
+  const upd = () => { const v = $("#pl-iv").value, a = parseAmt($("#pl-amt").value) || 0, x = { iv: v, amt: a, day: 2 }; $("#pl-dayf").hidden = v === "w" || v === "b"; $("#pl-qmf").hidden = v !== "q";
+    $("#pl-hint").textContent = (v === "w" ? "Trade Republic führt wöchentliche Sparpläne am 2., 9., 16. und 23. aus. " : v === "b" ? "Trade Republic führt am 2. und 16. aus. " : "") + (a ? `Das sind ${fmt(Math.round(planMonthly(x)))} im Monat.` : ""); };
+  ["input", "change"].forEach(ev => $("#modal").addEventListener(ev, upd)); upd();
 }
 function assetDialog(a) {
   const used = S.inv.trades.some(t => t.as === a.id) || S.inv.plans.some(p => p.as === a.id);
@@ -1227,10 +1248,13 @@ function assetDialog(a) {
       <div class="row"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn primary">Speichern</button></div></div></form>`);
 }
 function pricesDialog() {
-  const open = positions().filter(p => p.qty > 0);
-  openModal(`<form class="sheet" data-form="prices" autocomplete="off"><h2>Kurse aktualisieren</h2><p class="hint">Trage die aktuellen Kurse aus deiner Trade-Republic-App ein. Finance Track ruft keine Kurse aus dem Internet ab.</p>
-    ${open.length ? open.map(p => `<div class="lrow"><span class="grow">${esc(p.a.name)}<br><small class="muted">${NUM4.format(p.qty)} Stk${p.a.pxd ? " · Kurs vom " + shortDate(p.a.pxd) : ""}</small></span><input class="input num" id="px-${esc(p.as)}" data-px="${esc(p.as)}" inputmode="decimal" value="${numIn(p.px)}" placeholder="Kurs €" aria-label="Kurs für ${esc(p.a.name)}"></div>`).join("") : '<p class="muted">Keine offenen Positionen.</p>'}
+  const open = positions().filter(p => p.qty > 0).sort((a, b) => b.value - a.value);
+  openModal(`<form class="sheet" data-form="prices" autocomplete="off"><h2>Depot aktualisieren</h2><p class="hint">Trage je Position den aktuellen Gesamtwert ein, so wie ihn Trade Republic anzeigt. Leere Felder bleiben unverändert. Aus dem Internet ruft Finance Track nichts ab.</p>
+    ${open.length ? open.map(p => `<div class="lrow"><span class="grow">${esc(p.a.name)}<br><small class="muted">${NUM6.format(p.qty)} Stk · ${pxInfo(p)}</small></span><input class="input num" id="px-${esc(p.as)}" data-px="${esc(p.as)}" data-q="${p.qty}" data-v="${p.value}" inputmode="decimal" placeholder="${fmtIn(p.value)}" aria-label="Aktueller Wert in Euro für ${esc(p.a.name)}"></div>`).join("") : '<p class="muted">Keine offenen Positionen.</p>'}
+    <div class="day"><span>Depotwert damit</span><span class="num" id="px-sum" aria-live="polite"></span></div>
     <div class="row end"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn primary">Speichern</button></div></form>`);
+  const upd = () => { let s = 0; document.querySelectorAll("#modal [data-px]").forEach(el => { const v = parseNum(el.value); s += v > 0 ? Math.round(v * 100) : Number(el.dataset.v); }); $("#px-sum").textContent = fmt(s); };
+  $("#modal").addEventListener("input", upd); upd();
 }
 
 /* ---------- Vermögen ---------- */
@@ -1763,7 +1787,7 @@ function planTR() {
     const same = (x.side === "buy" || x.side === "sell") && trades.find(o => !o.tr && o.as === a.id && o.side === x.side && Math.abs(day(o.d) - day(x.d)) <= 1 && Math.abs(o.q - x.q) <= Math.max(1e-4, x.q * 1e-3));
     if (same) { Object.assign(same, { tr: x.id, ts: x.ts, q: x.q, amt: x.amt, fee: x.fee, tax: x.tax }); out.link++; }
     else { trades.push({ id: rid(), d: x.d, ts: x.ts, side: x.side, as: a.id, q: x.q, amt: x.amt, fee: x.fee, tax: x.tax, plan: x.side === "buy" && !x.fee && !x.free, tr: x.id, imp: batch }); out.add++; }
-    if (x.amt && (x.side === "buy" || x.side === "sell") && (!a.pxd || x.d >= a.pxd)) { a.px = x.amt / 100 / x.q; a.pxd = x.d; }
+    if (x.amt && (x.side === "buy" || x.side === "sell") && (!a.pxd || x.d > a.pxd || (x.d === a.pxd && !a.pxm))) { a.px = x.amt / 100 / x.q; a.pxd = x.d; a.pxm = false; }
   }
   const booked = new Set(Object.values(S.months).flat().map(x => x.tr).filter(Boolean));
   if (T.withCash) for (const c of T.cash) if (c.d.slice(0, 7) >= T.from && !booked.has(c.id)) out.cash.push(c); else if (booked.has(c.id)) out.dup++;
@@ -2295,28 +2319,28 @@ const F = {
     const as = resolveAsset(err); if (!as) return;
     const t = { ...(S.inv.trades.find(x => x.id === id) || {}), id: id || rid(), d, side, as, q, amt, fee: Math.round(fee * 100), plan: $("#tr-plan").checked };
     S.inv.trades = id ? S.inv.trades.map(x => x.id === id ? t : x) : [...S.inv.trades, t];
-    const a = asset(as); if (!a.pxd || d >= a.pxd) { a.px = amt / 100 / q; a.pxd = d; }
+    const a = asset(as); if (!a.pxd || d >= a.pxd) { a.px = amt / 100 / q; a.pxd = d; a.pxm = false; }
     closeModal(); renderView(); await saveInv(); toast("Trade gespeichert.");
   },
   async plan(form) {
     const err = $("#tr-err"), amt = parseAmt($("#pl-amt").value), id = form.dataset.id;
     if (!amt) return err.textContent = "Bitte gib eine Sparrate größer als 0 ein.";
     const as = resolveAsset(err); if (!as) return;
-    const p = { id: id || rid(), as, amt, day: Number($("#pl-day").value) || 1 };
+    const p = { id: id || rid(), as, amt, day: Number($("#pl-day").value) || 1, iv: $("#pl-iv").value, qm: Number($("#pl-qm").value) || 0, from: id ? (S.inv.plans.find(x => x.id === id) || {}).from || "" : isoOf(new Date()) };
     S.inv.plans = id ? S.inv.plans.map(x => x.id === id ? p : x) : [...S.inv.plans, p];
     closeModal(); renderView(); await saveInv();
   },
   async asset(form) {
     const a = S.inv.assets.find(x => x.id === form.dataset.id), name = $("#ae-name").value.trim(), pxs = $("#ae-px").value.trim(), px = pxs ? parseNum(pxs) : 0;
     if (!a || !name) return; if (px == null || px < 0) return $("#tr-err").textContent = "Der Kurs ist keine gültige Zahl.";
-    if (px !== (a.px || 0)) { a.px = px; a.pxd = isoOf(new Date()); }
+    if (Math.abs(px - (a.px || 0)) > 5e-5) { a.px = px; a.pxd = isoOf(new Date()); a.pxm = true; }
     Object.assign(a, { name, isin: $("#ae-isin").value.trim().toUpperCase(), kind: $("#ae-kind").value, strat: $("#ae-strat").value });
     closeModal(); renderView(); await saveInv();
   },
   async prices() {
     let n = 0;
-    document.querySelectorAll("#modal [data-px]").forEach(el => { const a = S.inv.assets.find(x => x.id === el.dataset.px), px = parseNum(el.value); if (a && px > 0 && px !== a.px) { a.px = px; a.pxd = isoOf(new Date()); n++; } });
-    closeModal(); renderView(); if (n) { await saveInv(); toast("Kurse gespeichert."); }
+    document.querySelectorAll("#modal [data-px]").forEach(el => { const a = S.inv.assets.find(x => x.id === el.dataset.px), v = parseNum(el.value); if (a && v > 0) { a.px = v / Number(el.dataset.q); a.pxd = isoOf(new Date()); a.pxm = true; n++; } });
+    closeModal(); renderView(); if (n) { await saveInv(); toast(n === 1 ? "Kurs gespeichert." : `${n} Kurse gespeichert.`); }
   },
   async snap(form) {
     const err = $("#tr-err"), m = form.dataset.m || $("#sn-month").value;
